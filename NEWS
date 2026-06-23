@@ -8,6 +8,11 @@ OVN v26.03.4 - xx xxx xxxx
    - Allow FDB learning on logical switch ports that have both
      port_security and "unknown" addresses configured.
    - Drop OSX support, there will be no further testing of OVN build on OSX.
+   - Load balancer health checks now "fail closed" for newly added backends:
+     ovn-northd initializes a newly created Service_Monitor row to the
+     "offline" state, so traffic is not forwarded to a backend until its first
+     health check probe succeeds.  Previously, such backends were treated as
+     available until the first probe completed.
 
 OVN v26.03.3 - 18 Sep 2026
 --------------------------
