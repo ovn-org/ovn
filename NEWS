@@ -89,6 +89,8 @@ Post v26.09.0
      egress table, after port security.  Packets dropped by ingress port
      security are now mirrored, while packets dropped by egress port
      security are not mirrored anymore.
+   - "ovn-nbctl lr-route-list" now shows the origin of the routes learned
+     by ovn-ic, e.g. "(learned, connected)" or "(learned, static)".
 
 OVN v26.09.0 - xxx xx xxxx
 --------------------------
