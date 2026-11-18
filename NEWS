@@ -91,6 +91,11 @@ Post v26.09.0
      security are not mirrored anymore.
    - "ovn-nbctl lr-route-list" now shows the origin of the routes learned
      by ovn-ic, e.g. "(learned, connected)" or "(learned, static)".
+   - Added a new "options:fail_open" key to the Load_Balancer_Health_Check
+     table.  If set to true and all the backends of the VIP are detected as
+     down, traffic is load balanced across all of them instead of being
+     dropped or rejected.  As soon as at least one backend is online again,
+     only the online backends are used.
 
 OVN v26.09.0 - xxx xx xxxx
 --------------------------
