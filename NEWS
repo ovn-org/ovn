@@ -1,5 +1,9 @@
 Post v26.09.0
 --------------
+   - Load balancer health checks can now use a port and a protocol
+     different from the backend's port and the load balancer's protocol.
+     They are set in the ip_port_mappings column in Load_Balancer table.
+     See the ovn-nb(5) man page for more information.
    - The NAT table in the northbound database now contains a "name" column.
      This is an optional column that can be set in order to assist with
      identifying NATs more easily. The `ovn-nbctl lr-nat-add` command can take
