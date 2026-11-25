@@ -1,5 +1,10 @@
 Post v26.09.0
 --------------
+   - A new routing policy action, "redirect", has been added. This is similar
+     to the existing "reroute" action, except that instead of rerouting the
+     packet to a new IP address, it redirects the packet out a specific
+     router port without altering the nexthop IP address as already
+     determined by OVN's IP routing stage.
    - Load balancer health checks can now use a port and a protocol
      different from the backend's port and the load balancer's protocol.
      They are set in the ip_port_mappings column in Load_Balancer table.

@@ -1350,15 +1350,19 @@
           drop policies are similar to OVN ACLs, but exist on the
           logical-router.  Reroute policies are needed for service-insertion
           and service-chaining.  The <var>action</var> must be one of
-          <code>allow</code>, <code>drop</code>, <code>jump</code>, or
-          <code>reroute</code>.  <var>nexthop</var> is an optional
-          parameter.  It needs to be provided only when <var>action</var>
-          is <code>reroute</code>.  Multiple <code>nexthops</code> can be
-          specified for ECMP routing.  A policy is uniquely identified by
-          <var>priority</var> and <var>match</var>.  Multiple policies can
-          have the same <var>priority</var>.  <var>options</var> sets the
-          router policy options as key-value pair.
-          The supported option is : <code>pkt_mark</code>.
+          <code>allow</code>, <code>drop</code>, <code>jump</code>,
+          <code>reroute</code>, or <code>redirect</code>.  <var>nexthop</var>
+          is an optional parameter.  It needs to be provided only when
+          <var>action</var> is <code>reroute</code>.  Multiple
+          <code>nexthops</code> can be specified for ECMP routing.  A
+          <code>redirect</code> policy is similar to a <code>reroute</code>
+          policy, except that no <code>nexthops</code> are provided. Instead,
+          OVN uses its normal mechanisms to determine the nexthop, and the
+          packet is sent out the <code>output-port</code>. A policy is
+          uniquely identified by <var>priority</var> and <var>match</var>.
+          Multiple policies can have the same <var>priority</var>.
+          <var>options</var> sets the router policy options as key-value pair.
+          The supported option is : <code>pkt_mark</code>
         </p>
 
         <p>
@@ -1376,7 +1380,7 @@
         <p>
           The <code>--output-port</code> option specifies the output
           logical router port.  This is only valid when the
-          <var>action</var> is <code>reroute</code>.
+          <var>action</var> is <code>reroute</code> or <code>redirect</code>.
         </p>
 
         <p>
