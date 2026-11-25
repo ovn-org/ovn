@@ -22,6 +22,7 @@ jobs:
       TEST_RANGE:  ${{ matrix.cfg.test_range }}
       SANITIZERS:  ${{ matrix.cfg.sanitizers }}
       UNSTABLE:    ${{ matrix.cfg.unstable }}
+      LOG_OWNER:   ${{ matrix.cfg.log_owner }}
       DEPENDENCIES:
       PREINSTALLED_DEPENDENCIES: podman
 
@@ -35,6 +36,7 @@ jobs:
         cfg:
           - { compiler: gcc, opts: --disable-ssl }
           - { compiler: clang, opts: --disable-ssl }
+          - { compiler: gcc, testsuite: test, log_owner: openvswitch, test_range: "'-k ovn-ctl'" }
           - { compiler: gcc, testsuite: dist-test }
           - { compiler: gcc, testsuite: test, test_range: "-300" }
           - { compiler: gcc, testsuite: test, test_range: "301-600" }
