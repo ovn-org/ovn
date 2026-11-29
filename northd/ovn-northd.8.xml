@@ -18,6 +18,26 @@
       <code>ovn-sb</code>(5)) below it.
     </p>
 
+    <h1>IPv6 Control Protocol ACLs</h1>
+    <p>
+      By default, logical switches allow IPv6 NS/NA, RA, RS, and MLDv1/v2
+      independently of configured ACLs.  Setting
+      <ref table="Logical_Switch" column="other_config"
+           key="apply-acl-to-ipv6-control" db="OVN_Northbound"/> to true
+      removes this exemption in ingress, ingress-after-load-balancing, and
+      egress ACL evaluation.  Pre-ACL and pre-load-balancing conntrack
+      exclusions remain in place.  Priority-130 flows in both stateful
+      stages clear the conntrack-commit request and prevent these protocols
+      from being committed to conntrack,
+      including after a labeled allow or allow-related ACL.
+    </p>
+    <p>
+      The CMS must allow legitimate IPv6 control traffic explicitly before
+      enabling this option.  The option does not create an RA-guard policy
+      or change the behavior of port security.  Unset or false preserves
+      existing behavior; an older northd ignores the option.
+    </p>
+
     <h1>Options</h1>
     <dl>
       <dt><code>--ovnnb-db=<var>database</var></code></dt>

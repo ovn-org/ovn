@@ -947,6 +947,33 @@
         dropped, even if use_ct_inv_match is set to true.
         Default: <code>false</code>.
       </column>
+
+      <column name="other_config" key="apply-acl-to-ipv6-control"
+              type='{"type": "boolean"}'>
+        <p>
+          When true, apply configured ACLs to IPv6 Neighbor Discovery
+          (NS/NA), Router Advertisements, Router Solicitations, and MLDv1/v2.
+          This affects ingress, ingress-after-load-balancing, and egress ACL
+          evaluation.  These protocols remain excluded from connection
+          tracking, including commits requested by labeled stateful ACLs.
+          Default: <code>false</code>, preserving their unconditional ACL
+          exemption.
+        </p>
+        <p>
+          Before enabling this option, the CMS must provide the ACLs needed
+          for legitimate IPv6 control traffic, including DAD, neighbor
+          discovery, authorized router advertisements, and multicast
+          membership.  Explicit <code>allow-stateless</code> rules are
+          recommended.  This option does not install such a policy and does
+          not relax port security or packet validation.
+        </p>
+        <p>
+          Older northd versions ignore this option.  Upgrade all potential
+          northd leaders and verify the resulting policy before relying on
+          it.  Disable affected traffic before downgrading or clearing the
+          option, which restores the unconditional exemption.
+        </p>
+      </column>
     </group>
 
     <group title="EVPN Options">

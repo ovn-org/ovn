@@ -26356,3 +26356,147 @@ AT_CHECK([grep "lr_out_undnat" lr0flows | ovn_strip_lflows | sort], [0], [dnl
 OVN_CLEANUP_NORTHD
 AT_CLEANUP
 ])
+
+OVN_FOR_EACH_NORTHD_NO_HV([
+AT_SETUP([IPv6 control ACL option compatibility and stages])
+AT_KEYWORDS([ipv6-control-acl])
+AT_CAPTURE_FILE([trace])
+AT_CAPTURE_FILE([trace-ct])
+AT_CAPTURE_FILE([lflows])
+ovn_start
+
+check ovn-nbctl ls-add ls
+check ovn-nbctl lsp-add ls lsp1
+check ovn-nbctl lsp-set-addresses lsp1 00:00:00:00:00:01
+check ovn-nbctl lsp-add ls lsp2
+check ovn-nbctl lsp-set-addresses lsp2 00:00:00:00:00:02
+check ovn-nbctl pg-add pg lsp1 lsp2
+
+flow='inport == "lsp1" && eth.src == 00:00:00:00:00:01 && eth.dst == 00:00:00:00:00:02 && ip6.src == fe80::1 && ip6.dst == fe80::2 && ip.ttl == 255 && icmp6.type == 134 && icmp6.code == 0'
+
+# Exercise both switch and port-group ACLs in every evaluation stage.
+for target in ls pg; do
+    for stage in ingress after-lb egress; do
+        check ovn-nbctl acl-del ls
+        check ovn-nbctl acl-del pg
+        # Keep the datapath stateful to exercise its conntrack exclusions too.
+        check ovn-nbctl acl-add ls from-lport 1 tcp allow-related
+        case $stage in
+            ingress) check ovn-nbctl acl-add "$target" from-lport 100 nd_ra drop ;;
+            after-lb) check ovn-nbctl --apply-after-lb acl-add "$target" from-lport 100 nd_ra drop ;;
+            egress) check ovn-nbctl acl-add "$target" to-lport 100 nd_ra drop ;;
+        esac
+        for setting in unset false true false unset; do
+            if test "$setting" = unset; then
+                check ovn-nbctl remove Logical_Switch ls other_config apply-acl-to-ipv6-control
+            else
+                check ovn-nbctl set Logical_Switch ls other_config:apply-acl-to-ipv6-control="$setting"
+            fi
+            check ovn-nbctl --wait=sb sync
+            AT_CHECK([ovn-trace --minimal ls "$flow" > trace], [0])
+            AT_CHECK([ovn-trace --detailed ls "$flow" > trace-ct], [0])
+            if test "$setting" = true; then
+                AT_CHECK([grep -F 'output("lsp2")' trace], [1], [])
+                ovn-sbctl dump-flows ls > lflows
+                AT_CHECK([grep 'priority=65532' lflows | grep -c 'nd || nd_ra || nd_rs || mldv1 || mldv2'], [1], [0
+])
+                AT_CHECK([grep 'priority=130' lflows | grep -c 'nd || nd_ra || nd_rs || mldv1 || mldv2'], [0], [2
+])
+            else
+                AT_CHECK([grep -F 'output("lsp2");' trace | sed 's/^ *//'], [0], [output("lsp2");
+])
+                ovn-sbctl dump-flows ls > lflows
+                AT_CHECK([grep 'priority=65532' lflows | grep -c 'nd || nd_ra || nd_rs || mldv1 || mldv2'], [0], [3
+])
+                AT_CHECK([grep 'priority=130' lflows | grep -c 'nd || nd_ra || nd_rs || mldv1 || mldv2'], [1], [0
+])
+            fi
+            # Detailed traces retain executed commit actions, unlike minimal traces.
+            # Control packets must not acquire conntrack state in either mode.
+            AT_CHECK([grep -E 'ct_next|ct_commit' trace-ct], [1], [])
+        done
+    done
+done
+
+OVN_CLEANUP_NORTHD
+AT_CLEANUP
+])
+
+OVN_FOR_EACH_NORTHD_NO_HV([
+AT_SETUP([IPv6 control ACL explicit allows omit conntrack])
+AT_KEYWORDS([ipv6-control-acl])
+AT_CAPTURE_FILE([trace])
+AT_CAPTURE_FILE([trace-ct])
+AT_CAPTURE_FILE([lflows])
+ovn_start
+
+check ovn-nbctl ls-add ls
+check ovn-nbctl lsp-add ls lsp1
+check ovn-nbctl lsp-set-addresses lsp1 00:00:00:00:00:01
+check ovn-nbctl lsp-add ls lsp2
+check ovn-nbctl lsp-set-addresses lsp2 00:00:00:00:00:02
+check ovn-nbctl pg-add pg lsp1 lsp2
+check ovn-nbctl set Logical_Switch ls other_config:apply-acl-to-ipv6-control=true
+
+# Labeled stateful allows request a commit for untracked traffic.  Explicit
+# control-protocol stateful-stage bypasses must prevent it in both pipelines,
+# without suppressing conntrack for ordinary TCP data.
+for target in ls pg; do
+  for action in allow allow-related; do
+    check ovn-nbctl acl-del ls
+    check ovn-nbctl acl-del pg
+    check ovn-nbctl acl-add ls from-lport 1 "tcp.dst == 81" allow-related
+    for direction in from to; do
+        check ovn-nbctl --label=42 acl-add "$target" ${direction}-lport 100 ip6 "$action"
+    done
+    check ovn-nbctl --apply-after-lb --label=43 acl-add "$target" from-lport 100 ip6 "$action"
+    check ovn-nbctl --wait=sb sync
+
+    eth='inport == "lsp1" && eth.src == 00:00:00:00:00:01'
+    ip='ip6.src == fe80::1 && ip6.dst == fe80::2 && ip.ttl == 255'
+    for type in 133 134 135 136; do
+        extra=
+        if test "$type" = 135 || test "$type" = 136; then
+            extra=' && nd.target == fe80::2'
+        fi
+        flow="$eth && eth.dst == 00:00:00:00:00:02 && $ip && icmp6.type == $type && icmp6.code == 0$extra"
+        AT_CHECK([ovn-trace --minimal ls "$flow" > trace], [0])
+        AT_CHECK([ovn-trace --detailed ls "$flow" > trace-ct], [0])
+        AT_CHECK([grep -F 'output("lsp2");' trace | sed 's/^ *//'], [0], [output("lsp2");
+])
+        AT_CHECK([grep -E 'ct_next|ct_commit' trace-ct], [1], [])
+    done
+
+    # DAD and MLD use multicast destinations and must also remain untracked.
+    for control in dad mldv1 mldv2; do
+        case $control in
+            dad) packet='eth.dst == 33:33:ff:00:00:02 && ip6.src == :: && ip6.dst == ff02::1:ff00:2 && ip.ttl == 255 && icmp6.type == 135 && icmp6.code == 0 && nd.target == fe80::2' ;;
+            mldv1) packet='eth.dst == 33:33:00:00:00:01 && ip6.src == fe80::1 && ip6.dst == ff02::1 && ip.ttl == 1 && icmp6.type == 130 && icmp6.code == 0' ;;
+            mldv2) packet='eth.dst == 33:33:00:00:00:16 && ip6.src == fe80::1 && ip6.dst == ff02::16 && ip.ttl == 1 && icmp6.type == 143 && icmp6.code == 0' ;;
+        esac
+        AT_CHECK([ovn-trace --minimal ls "$eth && $packet" > trace], [0])
+        AT_CHECK([ovn-trace --detailed ls "$eth && $packet" > trace-ct], [0])
+        AT_CHECK([grep -F 'output("lsp2");' trace | sed 's/^ *//'], [0], [output("lsp2");
+])
+        AT_CHECK([grep -E 'ct_next|ct_commit' trace-ct], [1], [])
+    done
+
+    # The data positive control must request stateful admission regardless
+    # of the control-protocol action being tested in this iteration.
+    for direction in from to; do
+        check ovn-nbctl --label=44 acl-add "$target" ${direction}-lport 200 "ip6 && tcp.dst == 80" allow-related
+    done
+    check ovn-nbctl --wait=sb sync
+    flow="$eth && eth.dst == 00:00:00:00:00:02 && ip6.src == fe80::1 && ip6.dst == fe80::2 && ip.ttl == 64 && tcp.dst == 80"
+    AT_CHECK([ovn-trace --ct new --ct new --minimal ls "$flow" > trace], [0])
+    AT_CHECK([ovn-trace --ct new --ct new --detailed ls "$flow" > trace-ct], [0])
+    AT_CHECK([grep -q ct_next trace-ct], [0])
+    AT_CHECK([grep -q ct_commit trace-ct], [0])
+    AT_CHECK([grep -F 'output("lsp2");' trace | sed 's/^ *//'], [0], [output("lsp2");
+])
+  done
+done
+
+OVN_CLEANUP_NORTHD
+AT_CLEANUP
+])

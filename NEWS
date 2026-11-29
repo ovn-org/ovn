@@ -1,5 +1,8 @@
 Post v26.09.0
 --------------
+   - Add Logical_Switch other_config:apply-acl-to-ipv6-control.  This opt-in
+     option applies ACLs to ND, RA, RS, and MLDv1/v2 while keeping these
+     protocols outside connection tracking.  The default remains false.
    - ovn-nbctl lr-policy-del, when not passed a --chain value, can now delete
      matching policies with any chain value.
    - ovn-nbctl lr-policy-del will now return non-zero and emit an error

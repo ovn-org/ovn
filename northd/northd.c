@@ -8739,25 +8739,24 @@ build_acls(const struct ls_stateful_record *ls_stateful_rec,
                       lflow_ref);
     }
 
-    /* Ingress and Egress ACL Table (Priority 65532).
-     *
-     * Always allow service IPv6 protocols regardless of other ACLs defined.
-     *
-     * Also, don't send them to conntrack because session tracking
-     * for these protocols is not working properly:
-     * https://bugzilla.kernel.org/show_bug.cgi?id=11797. */
-    ovn_lflow_add(lflows, od, S_SWITCH_IN_ACL_EVAL, UINT16_MAX - 3,
-                  IPV6_CT_OMIT_MATCH,
-                  REGBIT_ACL_VERDICT_ALLOW " = 1; next;",
-                  lflow_ref);
-    ovn_lflow_add(lflows, od, S_SWITCH_OUT_ACL_EVAL, UINT16_MAX - 3,
-                  IPV6_CT_OMIT_MATCH,
-                  REGBIT_ACL_VERDICT_ALLOW " = 1; next;",
-                  lflow_ref);
-    ovn_lflow_add(lflows, od, S_SWITCH_IN_ACL_AFTER_LB_EVAL, UINT16_MAX - 3,
-                  IPV6_CT_OMIT_MATCH,
-                  REGBIT_ACL_VERDICT_ALLOW " = 1; next;",
-                  lflow_ref);
+    /* Preserve the legacy IPv6 control-protocol ACL exemption unless the
+     * CMS explicitly requests policy evaluation.  Conntrack exclusions in
+     * PRE_ACL and PRE_LB are independent of this option. */
+    if (!smap_get_bool(&od->nbs->other_config,
+                       "apply-acl-to-ipv6-control", false)) {
+        ovn_lflow_add(lflows, od, S_SWITCH_IN_ACL_EVAL, UINT16_MAX - 3,
+                      IPV6_CT_OMIT_MATCH,
+                      REGBIT_ACL_VERDICT_ALLOW " = 1; next;",
+                      lflow_ref);
+        ovn_lflow_add(lflows, od, S_SWITCH_OUT_ACL_EVAL, UINT16_MAX - 3,
+                      IPV6_CT_OMIT_MATCH,
+                      REGBIT_ACL_VERDICT_ALLOW " = 1; next;",
+                      lflow_ref);
+        ovn_lflow_add(lflows, od, S_SWITCH_IN_ACL_AFTER_LB_EVAL,
+                      UINT16_MAX - 3, IPV6_CT_OMIT_MATCH,
+                      REGBIT_ACL_VERDICT_ALLOW " = 1; next;",
+                      lflow_ref);
+    }
 
     build_acl_sample_default_flows(od, lflows, lflow_ref);
 
@@ -9635,6 +9634,19 @@ build_stateful(struct ovn_datapath *od, struct lflow_table *lflows,
                   lflow_ref);
     ovn_lflow_add(lflows, od, S_SWITCH_OUT_STATEFUL, 0, "1", "next;",
                   lflow_ref);
+
+    /* A labeled allow/allow-related ACL can request a commit even for an
+     * untracked packet.  IPv6 control protocols must remain outside
+     * conntrack when ACL evaluation is enabled for them. */
+    if (smap_get_bool(&od->nbs->other_config,
+                      "apply-acl-to-ipv6-control", false)) {
+        ovn_lflow_add(lflows, od, S_SWITCH_IN_STATEFUL, 130,
+                      IPV6_CT_OMIT_MATCH,
+                      REGBIT_CONNTRACK_COMMIT " = 0; next;", lflow_ref);
+        ovn_lflow_add(lflows, od, S_SWITCH_OUT_STATEFUL, 130,
+                      IPV6_CT_OMIT_MATCH,
+                      REGBIT_CONNTRACK_COMMIT " = 0; next;", lflow_ref);
+    }
 
     /* If REGBIT_CONNTRACK_COMMIT is set as 1 and
      * REGBIT_CONNTRACK_SET_LABEL is set to 1, then the packets should be
