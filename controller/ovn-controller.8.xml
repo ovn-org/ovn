@@ -408,7 +408,9 @@
         with an exponential backoff timeout.
         Setting <code>external_ids:garp-max-timeout-sec</code> allows to
         cap for the exponential backoff used by <code>ovn-controller</code>
-        to send GARPs packets.
+        to send GARPs packets.  Once the cap is reached, GARPs keep being
+        sent periodically and each interval is randomly shortened by up to
+        25% so that the GARPs of all ports are not sent in a single burst.
       </dd>
       <dt><code>external_ids:arp-nd-max-timeout-sec</code></dt>
       <dd>
