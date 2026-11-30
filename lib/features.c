@@ -31,6 +31,7 @@
 #include "openvswitch/ofp-meter.h"
 #include "openvswitch/ofp-group.h"
 #include "openvswitch/ofp-print.h"
+#include "openvswitch/ofp-table.h"
 #include "openvswitch/ofp-util.h"
 #include "openvswitch/ofp-ct.h"
 #include "openvswitch/rconn.h"
@@ -270,6 +271,38 @@ sample_with_reg_handle_barrier(struct ovs_openflow_feature *feature OVS_UNUSED)
 }
 
 static void
+reg32_send_request(struct ovs_openflow_feature *feature)
+{
+    struct ofpbuf *msg =
+        ofputil_encode_table_features_request(rconn_get_version(swconn));
+    feature->xid = ((struct ofp_header *) msg->data)->xid;
+    rconn_send(swconn, msg, NULL);
+}
+
+static bool
+reg32_handle_response(struct ovs_openflow_feature *feature,
+                      enum ofptype type, const struct ofp_header *oh)
+{
+    if (type != OFPTYPE_TABLE_FEATURES_STATS_REPLY) {
+        log_unexpected_reply(feature, oh);
+        return supported_ovs_features & feature->value;
+    }
+
+    /* The reply may span multiple messages, but OVS advertises the same
+     * match fields for every table, so the first table is enough.  reg31 is
+     * matchable only if the running OVS supports 32 registers. */
+    struct ofpbuf msg = ofpbuf_const_initializer(oh, ntohs(oh->length));
+    struct ofputil_table_features tf;
+    struct ofpbuf raw_properties;
+    if (ofputil_decode_table_features(&msg, &tf, &raw_properties)) {
+        log_unexpected_reply(feature, oh);
+        return supported_ovs_features & feature->value;
+    }
+
+    return bitmap_is_set(tf.match.bm, MFF_REG31);
+}
+
+static void
 ct_label_flush_send_request(struct ovs_openflow_feature *feature)
 {
     /* At the time of this code being written, the highest bits
@@ -345,6 +378,13 @@ static struct ovs_openflow_feature all_openflow_features[] = {
             .handle_response = ct_label_flush_handle_response,
             .handle_barrier = ct_label_flush_handle_barrier,
         },
+        {
+            .value = OVS_REG32_SUPPORT,
+            .name = "reg32",
+            .send_request = reg32_send_request,
+            .handle_response = reg32_handle_response,
+            .handle_barrier = default_barrier_response_handle,
+        },
 };
 
 static bool
@@ -418,6 +458,7 @@ ovs_feature_is_valid(enum ovs_feature_value feature)
     case OVS_OF_GROUP_SUPPORT:
     case OVS_SAMPLE_REG_SUPPORT:
     case OVS_CT_LABEL_FLUSH_SUPPORT:
+    case OVS_REG32_SUPPORT:
         return true;
     default:
         return false;
