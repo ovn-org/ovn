@@ -3743,6 +3743,13 @@ as az1 check ovn-appctl -t ic/ovn-ic vlog/disable-rate-limit
 # The learn tag rules are configured on lrp-lr1-ts1, the LRP through which lr1
 # learns the routes advertised by lr2, lr3 and lr4.
 
+# Wait for all AZs to be registered and sync ts changes.
+OVS_WAIT_FOR_OUTPUT([ovn-ic-sbctl show], [0], [dnl
+availability-zone az1
+availability-zone az2
+])
+check ovn-ic-nbctl --wait=sb sync
+
 ovn_as az1
 check ovn-nbctl lr-add lr1
 check ovn-nbctl lrp-add lr1 lrp-lr1-ts1 aa:aa:aa:aa:01:01 169.254.100.1/24
