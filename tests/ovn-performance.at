@@ -644,6 +644,10 @@ OVN_CONTROLLER_EXPECT_NO_HIT(
     [ovn-nbctl --wait=hv lr-del lr1]
 )
 
-OVN_CLEANUP([hv1], [hv2])
-
+# We send kill -STOP for > 2 seconds to ovs-vswitchd, so some loop might take > 2 seconds.
+OVN_CLEANUP([hv1
+/Spent an unreasonably long/d
+], [hv2
+/Spent an unreasonably long/d
+])
 AT_CLEANUP
