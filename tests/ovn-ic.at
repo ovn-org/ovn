@@ -5018,7 +5018,7 @@ AT_CHECK([ovn-sbctl lflow-list az2_ls1 | grep 'ls_in_arp_rsp'| ovn_strip_lflows]
 
 ovn_as az3
 check_row_count sb:Service_Monitor 2
-AT_CHECK([ovn-sbctl lflow-list az3_ls1 | grep 'ls_in_arp_rsp' | ovn_strip_lflows], [0], [dnl
+OVS_WAIT_FOR_OUTPUT([ovn-sbctl lflow-list az3_ls1 | grep 'ls_in_arp_rsp' | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_arp_rsp      ), priority=0    , match=(1), action=(next;)
   table=??(ls_in_arp_rsp      ), priority=110  , match=(arp.tpa == 5.5.5.9 && arp.op == 1), action=(eth.dst = eth.src; eth.src = 13:13:13:13:13:13; arp.op = 2; /* ARP reply */ arp.tha = arp.sha; arp.sha = 13:13:13:13:13:13; arp.tpa = arp.spa; arp.spa = 5.5.5.9; outport = inport; flags.loopback = 1; output;)
   table=??(ls_in_arp_rsp      ), priority=110  , match=(arp.tpa == 6.6.6.9 && arp.op == 1), action=(eth.dst = eth.src; eth.src = 13:13:13:13:13:13; arp.op = 2; /* ARP reply */ arp.tha = arp.sha; arp.sha = 13:13:13:13:13:13; arp.tpa = arp.spa; arp.spa = 6.6.6.9; outport = inport; flags.loopback = 1; output;)
@@ -5054,13 +5054,13 @@ check ovn-nbctl --wait=sb sync
 
 # Check that with the local backends initialized, balancing is performed on all but the 4th
 ovn_as az1
-AT_CHECK([ovn-sbctl lflow-list az1_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
+OVS_WAIT_FOR_OUTPUT([ovn-sbctl lflow-list az1_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_lb           ), priority=120  , match=(ct.new && ip4.dst == 10.10.10.1 && reg1[[16..23]] == 6 && reg1[[0..15]] == 80), action=(reg4 = 10.10.10.1; reg2[[0..15]] = 80; ct_lb_mark(backends=1.1.1.1:10880,5.5.5.1:10880,3.3.3.1:10880);)
 ])
 
 # Check that if the service monitors are not initialized, balancing is performed on all but the 5th
 ovn_as az2
-AT_CHECK([ovn-sbctl lflow-list az2_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
+OVS_WAIT_FOR_OUTPUT([ovn-sbctl lflow-list az2_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_lb           ), priority=120  , match=(ct.new && ip4.dst == 20.20.20.1 && reg1[[16..23]] == 6 && reg1[[0..15]] == 80), action=(reg4 = 20.20.20.1; reg2[[0..15]] = 80; ct_lb_mark(backends=3.3.3.1:10880,1.1.1.1:10880);)
   table=??(ls_in_lb           ), priority=120  , match=(ct.new && ip4.dst == 20.20.20.2 && reg1[[16..23]] == 6 && reg1[[0..15]] == 80), action=(reg4 = 20.20.20.2; reg2[[0..15]] = 80; ct_lb_mark(backends=2.2.2.1:10880,6.6.6.1:10880);)
 ])
@@ -5069,24 +5069,22 @@ AT_CHECK([ovn-sbctl lflow-list az2_ls1 | grep ls_in_lb | grep backends | ovn_str
 ovn_as az1
 svc_lport1_uuid=$(ovn-sbctl -d bare --no-headings --columns _uuid find Service_Monitor logical_port=lport1_az1)
 check ovn-sbctl set Service_Monitor $svc_lport1_uuid status="offline"
+# Check the status in the interconnect db.
+# Sync IC DB (AZ1->ISB)
+check ovn-ic-nbctl --wait=sb sync
 check_column offline ic-sb:Service_Monitor status logical_port=lport1_az1
 
 # Since port1 is a backend in another availability zone, we check that the status has also been updated there
 ovn_as az1
-AT_CHECK([ovn-sbctl lflow-list az1_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
+OVS_WAIT_FOR_OUTPUT([ovn-sbctl lflow-list az1_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_lb           ), priority=120  , match=(ct.new && ip4.dst == 10.10.10.1 && reg1[[16..23]] == 6 && reg1[[0..15]] == 80), action=(reg4 = 10.10.10.1; reg2[[0..15]] = 80; ct_lb_mark(backends=5.5.5.1:10880,3.3.3.1:10880);)
 ])
-
-# Check the status in the interconet db.
-# Sync IC DB (AZ1->ISB)
-check ovn-ic-nbctl --wait=sb sync
-check_column offline ic-sb:Service_Monitor status logical_port=lport1_az1
 
 # Sync IC DB (ISB->AZx)
 check ovn-ic-nbctl --wait=sb sync
 ovn_as az2
 check_column offline sb:Service_Monitor status logical_port=lport1_az1
-AT_CHECK([ovn-sbctl lflow-list az2_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
+OVS_WAIT_FOR_OUTPUT([ovn-sbctl lflow-list az2_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_lb           ), priority=120  , match=(ct.new && ip4.dst == 20.20.20.1 && reg1[[16..23]] == 6 && reg1[[0..15]] == 80), action=(reg4 = 20.20.20.1; reg2[[0..15]] = 80; ct_lb_mark(backends=3.3.3.1:10880);)
   table=??(ls_in_lb           ), priority=120  , match=(ct.new && ip4.dst == 20.20.20.2 && reg1[[16..23]] == 6 && reg1[[0..15]] == 80), action=(reg4 = 20.20.20.2; reg2[[0..15]] = 80; ct_lb_mark(backends=2.2.2.1:10880,6.6.6.1:10880);)
 ])
@@ -5140,10 +5138,12 @@ check ovn-ic-nbctl --wait=sb sync
 check_column offline sb:Service_Monitor status logical_port=lport5_az3
 
 ovn_as az1
-AT_CHECK([ovn-sbctl lflow-list az1_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl])
+OVS_WAIT_FOR_OUTPUT([ovn-sbctl lflow-list az1_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
+])
 
 ovn_as az2
-AT_CHECK([ovn-sbctl lflow-list az2_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl])
+OVS_WAIT_FOR_OUTPUT([ovn-sbctl lflow-list az2_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
+])
 
 ovn_as az1
 # Change one backend and check that it is correctly removed from the databases
@@ -5164,8 +5164,12 @@ check ovn-ic-nbctl --wait=sb sync
 ovn_as az3
 svc_lport6_uuid=$(ovn-sbctl -d bare --no-headings --columns _uuid find Service_Monitor logical_port=lport6_az3)
 check ovn-sbctl set Service_Monitor $svc_lport6_uuid status="online"
+# Sync IC DB (AZ3->ISB)
+check ovn-ic-nbctl --wait=sb sync
 check_column online ic-sb:Service_Monitor status logical_port=lport6_az3
 
+# Sync IC DB (ISB->AZx)
+check ovn-ic-nbctl --wait=sb sync
 ovn_as az2
 check_column online sb:Service_Monitor status logical_port=lport6_az3
 check_row_count sb:Service_Monitor 1 logical_port=lport3_az2
@@ -5174,7 +5178,7 @@ check_column offline sb:Service_Monitor status logical_port=lport3_az2
 # Need to check that the 3.3.3.1 backend retained its previous status
 # and after deleting the record from the interconnect database - the old
 # information remained in sbdb of the target availability zone.
-AT_CHECK([ovn-sbctl lflow-list az2_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
+OVS_WAIT_FOR_OUTPUT([ovn-sbctl lflow-list az2_ls1 | grep ls_in_lb | grep backends | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_lb           ), priority=120  , match=(ct.new && ip4.dst == 20.20.20.2 && reg1[[16..23]] == 6 && reg1[[0..15]] == 80), action=(reg4 = 20.20.20.2; reg2[[0..15]] = 80; ct_lb_mark(backends=6.6.6.1:10880);)
 ])
 
