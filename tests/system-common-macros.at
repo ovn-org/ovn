@@ -108,7 +108,7 @@ m4_define([FORMAT_CT],
 #
 m4_define([DAEMONIZE],
    [$1 & echo $! > $2
-    on_exit "kill \`cat $2\`"
+    on_exit "test -e $2 && ( kill \`cat \"$2\"\` 2>/dev/null; rm -f \"$2\" )"
    ])
 
 # RETIS_CHECK_AND_RUN()
@@ -130,7 +130,7 @@ m4_define([RETIS_CHECK_AND_RUN],
 #
 m4_define([NETNS_DAEMONIZE],
    [ip netns exec $1 $2 & echo $! > $3
-     on_exit "kill \`cat $3\`"
+    on_exit "test -e $3 && ( kill \`cat \"$3\"\` 2>/dev/null; rm -f \"$3\" )"
    ]
 )
 
