@@ -26493,3 +26493,33 @@ AT_CHECK([ovn-sbctl dump-flows lr0 | grep 'lr_in_dnat.*priority=120' | ovn_strip
 OVN_CLEANUP_NORTHD
 AT_CLEANUP
 ])
+
+OVN_FOR_EACH_NORTHD_NO_HV([
+AT_SETUP([Logical router policy with priority less than 1])
+ovn_start
+
+check ovn-nbctl lr-add lr
+# We can't add a logical router policy with priority 0 using ovn-nbctl so we
+# have to do it the hard way.
+check_uuid ovn-nbctl --id=@policy create Logical_Router_Policy priority=0 match="ip4" action="allow" -- \
+    add Logical_Router lr policies @policy
+check ovn-nbctl --wait=sb sync
+
+# Double check that the policy exists.
+check_row_count nb:Logical_Router_Policy 1
+
+# However, the policy should be ignored since the priority is 0. We'll check
+# this two ways.
+#
+# First, the ovn-northd log should have a warning message saying that the
+# policy is being ignored.
+check grep -qE 'Logical router policy with match "ip4" and action "allow" has priority less than 1. Ignoring.' northd/ovn-northd.log
+
+# Second, the router policy should not be present in the logical flows.
+AT_CHECK([ovn-sbctl lflow-list lr | grep "lr_in_policy[[^_]]" | ovn_strip_lflows | sort], [0], [dnl
+  table=??(lr_in_policy       ), priority=0    , match=(1), action=(reg8[[0..15]] = 0; next;)
+])
+
+OVN_CLEANUP_NORTHD
+AT_CLEANUP
+])

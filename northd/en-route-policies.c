@@ -181,6 +181,15 @@ build_route_policies(struct ovn_datapath *od,
     for (int i = 0; i < od->nbr->n_policies; i++) {
         const struct nbrec_logical_router_policy *rule = od->nbr->policies[i];
 
+        if (rule->priority < 1) {
+            static struct vlog_rate_limit rl = VLOG_RATE_LIMIT_INIT(5, 1);
+            VLOG_WARN_RL(&rl, "Logical router policy with match \"%s\" and "
+                              "action \"%s\" has priority less than 1. "
+                              "Ignoring.",
+                         rule->match, rule->action);
+            continue;
+        }
+
         size_t hash = uuid_hash(&rule->header_.uuid);
         if (route_policies_lookup(route_policies, hash, rule)) {
             continue;

@@ -96,6 +96,13 @@ Post v26.09.0
      down, traffic is load balanced across all of them instead of being
      dropped or rejected.  As soon as at least one backend is online again,
      only the online backends are used.
+   - Logical_Router_Policy priorities now must be configured with a minimum
+     value of 1 instead of 0. This is to prevent a potential ambiguity with
+     default flows installed by OVN. The northbound database schema still
+     allows for logical router policies to be created with priority 0, but
+     these will trigger a warning in ovn-northd and will be ignored.
+     ovn-nbctl lr-policy-add will not allow policies with priority 0 to be
+     added.
 
 OVN v26.09.0 - xxx xx xxxx
 --------------------------
