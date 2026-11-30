@@ -241,8 +241,6 @@ for i in `seq 1 5`; do
     if [[ $i -ge 3 ]] ; then
         ovs-vsctl add-br br-ex
         ovs-vsctl set open . external_ids:ovn-bridge-mappings="public:br-ex"
-        ip link add vgw$i type dummy
-        ovs-vsctl add-port br-ex vgw$i
     fi
 done
 
