@@ -38816,16 +38816,27 @@ OVS_WAIT_UNTIL([test $(fetch_column Mac_Binding timestamp ip=\"fd11::65\") -gt $
 # while the rows are still the original ones (same UUID, never re-created).
 dump_arp 1 00:00:00:00:10:00 00:00:00:00:10:1b 10.10.10.1 10.10.10.101 00:00:00:00:10:1b > ucast_v4.pkt
 dump_ns 00:00:00:00:10:1b 00:00:00:00:10:00 fd11::65 fd11::1 fd11::65 > ucast_v6.pkt
+
+v4_done=
+v6_done=
 OVS_WAIT_UNTIL([
     send_udp hv1 vif1 00:00:00:00:10:00 00:00:00:00:10:2a 10.10.10.101 42.42.42.100
     send_udp6 hv1 vif1 00:00:00:00:10:00 00:00:00:00:10:2a fd11::65 fd12::100
-    test "$(fetch_column Mac_Binding _uuid ip=10.10.10.101)" = "$v4_uuid" && \
-    test "$(fetch_column Mac_Binding _uuid ip=\"fd11::65\")" = "$v6_uuid" && \
-    test $($PYTHON "$ovs_srcdir/utilities/ovs-pcap.in" hv1/vif1-tx.pcap | \
-           grep -Fc "$(cat ucast_v4.pkt)") -ge 4 && \
-    test $($PYTHON "$ovs_srcdir/utilities/ovs-pcap.in" hv1/vif1-tx.pcap | \
-           grep -Fc "$(cat ucast_v6.pkt)") -ge 4])
-
+    new_v4_uuid="$(fetch_column Mac_Binding _uuid ip=10.10.10.101)"
+    v4_count=$($PYTHON "$ovs_srcdir/utilities/ovs-pcap.in" hv1/vif1-tx.pcap | \
+            grep -Fc "$(cat ucast_v4.pkt)")
+    new_v6_uuid="$(fetch_column Mac_Binding _uuid ip=\"fd11::65\")"
+    v6_count=$($PYTHON "$ovs_srcdir/utilities/ovs-pcap.in" hv1/vif1-tx.pcap | \
+            grep -Fc "$(cat ucast_v6.pkt)")
+    echo "v4_count=$v4_count new_v4_uuid=$new_v4_uuid"
+    echo "v6_count=$v6_count new_v6_uuid=$new_v6_uuid"
+    if test -z "$v4_done" && test "$new_v4_uuid" = "$v4_uuid" && test $v4_count -ge 4; then
+        v4_done=1
+    fi
+    if test -z "$v6_done" && test "$new_v6_uuid" = "$v6_uuid" && test $v6_count -ge 4; then
+        v6_done=1
+    fi
+    test -n "$v4_done" && test -n "$v6_done"])
 OVN_CLEANUP([hv1])
 AT_CLEANUP
 ])
