@@ -993,7 +993,7 @@ mac_binding_probe_stats_run(struct vector *stats_vec, uint64_t *req_delay,
         uint64_t since_updated_ms = timewall_now - mb->sbrec->timestamp;
         const struct sbrec_mac_binding *sbrec = mb->sbrec;
 
-        if (stats->idle_age_ms > threshold->value) {
+        if (stats->idle_age_ms >= threshold->value) {
             mac_binding_update_log("Not sending ARP/ND request for non-active",
                                    &mb->data, true, threshold,
                                    stats->idle_age_ms, since_updated_ms);
