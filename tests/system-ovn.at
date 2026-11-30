@@ -20552,7 +20552,6 @@ start_tcp_server_client() {
     # Start a TCP server
     : > output.txt
     NETNS_DAEMONIZE($server_ns, [server.py -i $sip -p $port], [server.pid])
-    on_exit 'kill $(cat server.pid)'
 
     # Ensure TCP server is ready for connections
     if [[ "$wait_for_server" == "yes" ]]; then
@@ -20568,7 +20567,6 @@ Server Ready
     fi
 
     NETNS_DAEMONIZE($client_ns, [client.py -f "$fifo_path" -i $sip -p $port], [client.pid])
-    on_exit 'kill $(cat client.pid)'
 }
 
 validate_traffic() {
