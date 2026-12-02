@@ -72,7 +72,7 @@ get_patch_port_mtu_request(const struct ovsrec_open_vswitch_table *ovs_table)
     const char *chassis_id = get_ovs_chassis_id(ovs_table);
     int mtu = get_chassis_external_id_value_int(
         &cfg->external_ids, chassis_id, "ovn-patch-port-mtu", 0);
-    if (mtu < PATCH_PORT_MTU_MIN || mtu > PATCH_PORT_MTU_MAX) {
+    if (mtu && (mtu < PATCH_PORT_MTU_MIN || mtu > PATCH_PORT_MTU_MAX)) {
         static struct vlog_rate_limit rl = VLOG_RATE_LIMIT_INIT(1, 1);
         VLOG_WARN_RL(&rl, "Invalid ovn-patch-port-mtu %d, ignoring", mtu);
         return 0;
