@@ -214,9 +214,9 @@ check_patch_mtu () {
     # the expected mtu_request ('[]' when unset).
     port=$1; want=$2
     OVS_WAIT_UNTIL([
-        got_br_int=$(ovs-vsctl get Interface \
+        got_br_int=$(ovs-vsctl --if-exists get Interface \
             patch-br-int-to-$port mtu_request)
-        got_br_phys=$(ovs-vsctl get Interface \
+        got_br_phys=$(ovs-vsctl --if-exists get Interface \
             patch-$port-to-br-int mtu_request)
         test "x${got_br_int}${got_br_phys}" = "x${want}${want}"
     ])
@@ -239,7 +239,7 @@ ovs-vsctl add-port br-int localvif1 -- set Interface localvif1 external_ids:ifac
 # With ovn-patch-port-mtu unset, the patch ports are created with
 # mtu_request unset (the historical behavior).
 OVS_WAIT_UNTIL([ovs-vsctl list Interface | grep -q patch-br-int-to-localnet1])
-check_patch_mtu localnet1 '[]'
+check_patch_mtu localnet1 '@<:@@:>@'
 
 # Setting ovn-patch-port-mtu converges mtu_request on the existing ports.
 AT_CHECK([ovs-vsctl set Open_vSwitch . external-ids:ovn-patch-port-mtu=9000])
