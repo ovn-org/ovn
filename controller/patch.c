@@ -52,6 +52,34 @@ patch_destroy(void)
     sset_destroy(&missed_bridges);
 }
 
+#define PATCH_PORT_MTU_MIN 68
+#define PATCH_PORT_MTU_MAX 65535
+
+/* Returns the chassis-wide mtu_request for OVN-created patch ports, from
+ * external_ids:ovn-patch-port-mtu in the Open_vSwitch table (or its
+ * chassis-specific variant external_ids:ovn-patch-port-mtu-<chassis-id>),
+ * or 0 if unset or invalid.  0 means mtu_request is left unset on the
+ * patch ports, which is the historical behavior. */
+static int64_t
+get_patch_port_mtu_request(const struct ovsrec_open_vswitch_table *ovs_table)
+{
+    const struct ovsrec_open_vswitch *cfg =
+        ovsrec_open_vswitch_table_first(ovs_table);
+    if (!cfg) {
+        return 0;
+    }
+
+    const char *chassis_id = get_ovs_chassis_id(ovs_table);
+    int mtu = get_chassis_external_id_value_int(
+        &cfg->external_ids, chassis_id, "ovn-patch-port-mtu", 0);
+    if (mtu < PATCH_PORT_MTU_MIN || mtu > PATCH_PORT_MTU_MAX) {
+        static struct vlog_rate_limit rl = VLOG_RATE_LIMIT_INIT(1, 1);
+        VLOG_WARN_RL(&rl, "Invalid ovn-patch-port-mtu %d, ignoring", mtu);
+        return 0;
+    }
+    return mtu;
+}
+
 static char *
 patch_port_name(const char *src, const char *dst)
 {
@@ -119,12 +147,25 @@ create_patch_port(struct ovsdb_idl_txn *ovs_idl_txn,
                   const struct ovsrec_bridge *src, const char *src_name,
                   const struct ovsrec_bridge *dst, const char *dst_name,
                   struct shash *existing_ports,
-                  struct shash *peers_by_bridge)
+                  struct shash *peers_by_bridge,
+                  int64_t mtu_request)
 {
     const struct ovsrec_port *port =
         shash_find_data(get_patch_peers(peers_by_bridge, src), dst_name);
     if (port) {
-        /* Patch port already exists on 'src'. */
+        /* Patch port already exists on 'src'.  Converge its mtu_request
+         * when configured, so that setting the option also fixes ports
+         * created before it was set.  Only ports that OVN owns (they
+         * carry external_ids:<key>, like every port this function
+         * creates) are updated. */
+        if (mtu_request > 0 && smap_get(&port->external_ids, key)) {
+            for (size_t i = 0; i < port->n_interfaces; i++) {
+                if (!strcmp(port->interfaces[i]->type, "patch")) {
+                    ovsport_update_iface(port->interfaces[i], NULL, NULL,
+                                         NULL, NULL, NULL, mtu_request);
+                }
+            }
+        }
         shash_find_and_delete(existing_ports, port->name);
         return PATCH_PORT_EXISTS;
     }
@@ -140,7 +181,7 @@ create_patch_port(struct ovsdb_idl_txn *ovs_idl_txn,
     const struct smap if_options = SMAP_CONST1(&if_options, "peer", dst_name);
     const struct smap port_ids = SMAP_CONST1(&port_ids, key, value);
     ovsport_create(ovs_idl_txn, src, src_name, "patch", &port_ids, NULL,
-                   &if_options, 0);
+                   &if_options, mtu_request);
     return PATCH_PORT_INSERTED;
 }
 
@@ -225,7 +266,8 @@ add_bridge_mappings_by_type(struct ovsdb_idl_txn *ovs_idl_txn,
                             const char *pb_type, const char *patch_port_id,
                             const struct hmap *local_datapaths,
                             bool log_missing_bridge,
-                            struct shash *peers_by_bridge)
+                            struct shash *peers_by_bridge,
+                            int64_t mtu_request)
 {
     struct sbrec_port_binding *target =
         sbrec_port_binding_index_init_row(sbrec_port_binding_by_type);
@@ -283,11 +325,13 @@ add_bridge_mappings_by_type(struct ovsdb_idl_txn *ovs_idl_txn,
         br_int_result = create_patch_port(ovs_idl_txn, patch_port_id,
                                           binding->logical_port,
                                           br_int, name1, br_ln, name2,
-                                          existing_ports, peers_by_bridge);
+                                          existing_ports, peers_by_bridge,
+                                          mtu_request);
         br_ln_result = create_patch_port(ovs_idl_txn, patch_port_id,
                                          binding->logical_port,
                                          br_ln, name2, br_int, name1,
-                                         existing_ports, peers_by_bridge);
+                                         existing_ports, peers_by_bridge,
+                                         mtu_request);
 
         synced = synced && (br_int_result == PATCH_PORT_EXISTS) &&
                  (br_ln_result == PATCH_PORT_EXISTS);
@@ -312,7 +356,8 @@ add_bridge_mappings(struct ovsdb_idl_txn *ovs_idl_txn,
                     const struct ovsrec_bridge *br_int,
                     struct shash *existing_ports,
                     const struct sbrec_chassis *chassis,
-                    const struct hmap *local_datapaths)
+                    const struct hmap *local_datapaths,
+                    int64_t mtu_request)
 {
     /* Get ovn-bridge-mappings. */
     struct shash bridge_mappings = SHASH_INITIALIZER(&bridge_mappings);
@@ -327,7 +372,7 @@ add_bridge_mappings(struct ovsdb_idl_txn *ovs_idl_txn,
                                     br_int, existing_ports, chassis,
                                     &bridge_mappings, "l2gateway",
                                     "ovn-l2gateway-port", local_datapaths,
-                                    true, &peers_by_bridge);
+                                    true, &peers_by_bridge, mtu_request);
 
     /* Since having localnet ports that are not mapped on some chassis is a
      * supported configuration used to implement multisegment switches with
@@ -340,7 +385,7 @@ add_bridge_mappings(struct ovsdb_idl_txn *ovs_idl_txn,
                                     br_int, existing_ports, NULL,
                                     &bridge_mappings, "localnet",
                                     "ovn-localnet-port", local_datapaths,
-                                    false, &peers_by_bridge);
+                                    false, &peers_by_bridge, mtu_request);
 
     destroy_patch_peers(&peers_by_bridge);
     shash_destroy(&bridge_mappings);
@@ -443,10 +488,11 @@ patch_run(struct ovsdb_idl_txn *ovs_idl_txn,
     /* Create in the database any patch ports that should exist.  Remove from
      * 'existing_ports' any patch ports that do exist in the database and
      * should be there. */
+    int64_t mtu_request = get_patch_port_mtu_request(ovs_table);
     bool synced = add_bridge_mappings(ovs_idl_txn, sbrec_port_binding_by_type,
                                       bridge_table, ovs_table, br_int,
                                       &existing_ports, chassis,
-                                      local_datapaths);
+                                      local_datapaths, mtu_request);
 
     if (!ports_installed || !shash_is_empty(&existing_ports)) {
         synced = false;

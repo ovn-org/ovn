@@ -194,6 +194,97 @@ OVN_CLEANUP_VSWITCH([main])
 AT_CLEANUP
 ])
 
+# Checks that ovn-controller sets Interface.mtu_request on the patch ports
+# it creates when external_ids:ovn-patch-port-mtu is configured, and that
+# unsetting it leaves existing values alone.
+OVN_FOR_EACH_NORTHD([
+AT_SETUP([ovn-controller - ovn-patch-port-mtu])
+AT_KEYWORDS([ovn])
+ovn_start
+net_add n1
+sim_add hv
+as hv
+ovs-vsctl \
+    -- add-br br-phys \
+    -- add-br br-eth0
+ovn_attach n1 br-phys 192.168.0.1
+
+check_patch_mtu () {
+    # Waits until both patch interfaces for the given logical port report
+    # the expected mtu_request ('[]' when unset).
+    port=$1; want=$2
+    OVS_WAIT_UNTIL([
+        got_br_int=$(ovs-vsctl get Interface \
+            patch-br-int-to-$port mtu_request)
+        got_br_phys=$(ovs-vsctl get Interface \
+            patch-$port-to-br-int mtu_request)
+        test "x${got_br_int}${got_br_phys}" = "x${want}${want}"
+    ])
+}
+
+kill `cat northd/ovn-northd.pid`
+kill `cat ovn-nb/ovsdb-server.pid`
+
+# Create a localnet port on a logical switch with a port bound to this
+# chassis, so that a patch port pair is created.
+ovs-vsctl set Open_vSwitch . external-ids:ovn-bridge-mappings=physnet1:br-eth0
+check_uuid ovn-sbctl \
+    -- --id=@dp101 create Datapath_Binding tunnel_key=101 external_ids:name=dp101 \
+       type=logical-switch \
+    -- create Port_Binding datapath=@dp101 logical_port=localnet1 tunnel_key=1 \
+        type=localnet options:network_name=physnet1 \
+    -- create Port_Binding datapath=@dp101 logical_port=localvif1 tunnel_key=2
+ovs-vsctl add-port br-int localvif1 -- set Interface localvif1 external_ids:iface-id=localvif1
+
+# With ovn-patch-port-mtu unset, the patch ports are created with
+# mtu_request unset (the historical behavior).
+OVS_WAIT_UNTIL([ovs-vsctl list Interface | grep -q patch-br-int-to-localnet1])
+check_patch_mtu localnet1 '[]'
+
+# Setting ovn-patch-port-mtu converges mtu_request on the existing ports.
+AT_CHECK([ovs-vsctl set Open_vSwitch . external-ids:ovn-patch-port-mtu=9000])
+check_patch_mtu localnet1 9000
+
+# A new localnet port gets the configured mtu_request at creation.
+check_uuid ovn-sbctl \
+    -- --id=@dp102 create Datapath_Binding tunnel_key=102 external_ids:name=dp102 \
+       type=logical-switch \
+    -- create Port_Binding datapath=@dp102 logical_port=localnet2 tunnel_key=1 \
+        type=localnet options:network_name=physnet1 \
+    -- create Port_Binding datapath=@dp102 logical_port=localvif2 tunnel_key=2
+ovs-vsctl add-port br-int localvif2 -- set Interface localvif2 external_ids:iface-id=localvif2
+check_patch_mtu localnet2 9000
+
+# The chassis-specific variant takes precedence.
+sysid=$(ovs-vsctl get Open_vSwitch . external_ids:system-id | tr -d '"')
+AT_CHECK([ovs-vsctl set Open_vSwitch . external-ids:ovn-patch-port-mtu-$sysid=1500])
+check_patch_mtu localnet1 1500
+check_patch_mtu localnet2 1500
+AT_CHECK([ovs-vsctl remove Open_vSwitch . external-ids ovn-patch-port-mtu-$sysid])
+check_patch_mtu localnet1 9000
+
+# Invalid values are ignored.
+AT_CHECK([ovs-vsctl set Open_vSwitch . external-ids:ovn-patch-port-mtu=70000])
+check_patch_mtu localnet1 9000
+AT_CHECK([ovs-vsctl set Open_vSwitch . external-ids:ovn-patch-port-mtu=abc])
+check_patch_mtu localnet1 9000
+AT_CHECK([ovs-vsctl set Open_vSwitch . external-ids:ovn-patch-port-mtu=9000])
+
+# Removing the option leaves the last value in place.
+AT_CHECK([ovs-vsctl remove Open_vSwitch . external-ids ovn-patch-port-mtu])
+check_patch_mtu localnet1 9000
+check_patch_mtu localnet2 9000
+
+# Gracefully terminate daemons.
+OVN_CLEANUP_SBOX([hv])
+
+as ovn-sb
+OVS_APP_EXIT_AND_WAIT([ovsdb-server])
+
+OVN_CLEANUP_VSWITCH([main])
+AT_CLEANUP
+])
+
 # Checks that ovn-controller populates datapath-type and iface-types
 # correctly in the Chassis other_config column.
 OVN_FOR_EACH_NORTHD([

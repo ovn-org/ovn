@@ -285,6 +285,28 @@
         <code>physnet1:br-eth0,physnet2:br-eth1</code>.
       </dd>
 
+      <dt><code>external_ids:ovn-patch-port-mtu</code></dt>
+      <dd>
+        <p>
+          If set to an integer between 68 and 65535, ovn-controller sets
+          <code>Interface.mtu_request</code> to this value on the patch ports
+          it creates for <code>localnet</code> and <code>l2gateway</code>
+          logical ports, and converges the same value on the ones it has
+          already created.  The chassis-specific variant
+          <code>ovn-patch-port-mtu-&#60;system-id&#62;</code>, if present,
+          takes precedence.
+        </p>
+        <p>
+          The default, when unset, leaves <code>mtu_request</code> unset and
+          the MTU of each patch port is derived by the datapath at creation
+          time.  On datapaths where patch ports take part in MTU derivation
+          and <code>mtu_request</code> is only honored at netdev creation,
+          the derived value may be too small for the network (e.g. jumbo
+          frames), which silently drops large packets between the integration
+          bridge and the physical bridge.
+        </p>
+      </dd>
+
       <dt><code>external_ids:ovn-encap-csum</code></dt>
       <dd>
         <code>ovn-encap-csum</code> indicates that encapsulation checksums can

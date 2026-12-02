@@ -1,5 +1,11 @@
 Post v26.09.0
 --------------
+   - Add external_ids:ovn-patch-port-mtu in the Open_vSwitch table to set
+     Interface.mtu_request on the patch ports ovn-controller creates for
+     localnet and l2gateway logical ports.  Useful on datapaths where patch
+     ports take part in MTU derivation (e.g. OVS-DOCA), where leaving
+     mtu_request unset can silently drop jumbo frames between the
+     integration bridge and the physical bridge.
    - ovn-nbctl lr-policy-del, when not passed a --chain value, can now delete
      matching policies with any chain value.
    - ovn-nbctl lr-policy-del will now return non-zero and emit an error
