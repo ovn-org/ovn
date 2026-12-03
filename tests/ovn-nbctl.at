@@ -3857,3 +3857,71 @@ ovn-nbctl: no matching NAT with the type (snat), match (ip6)
 
 check_row_count nb:NAT 1
 ])
+
+OVN_NBCTL_TEST([nat_del_invalid_ip], [Delete NAT with invalid IPs], [
+check ovn-nbctl lr-add lr0
+
+add_nats() {
+    snat_options=$1
+    dnat_options=$2
+    check_uuid ovn-nbctl --id=@dnat create NAT type=dnat external_ip=invalid logical_ip="10.0.0.1" $dnat_options -- \
+         add Logical_Router lr0 nat @dnat
+    check_uuid ovn-nbctl --id=@snat create NAT type=snat external_ip="10.0.0.1" logical_ip=invalid $snat_options -- \
+         add Logical_Router lr0 nat @snat
+    wait_row_count nb:NAT 2
+}
+
+add_nats
+
+# Trying to delete all NATs should work properly, even though they have
+# invalid IP addresses set.
+check ovn-nbctl lr-nat-del lr0
+wait_row_count nb:NAT 0
+
+add_nats
+
+# Trying to delete the NATs using only the type should work properly, even
+# though they have invalid IP addresses set.
+check ovn-nbctl lr-nat-del lr0 snat
+wait_row_count nb:NAT 1
+check ovn-nbctl lr-nat-del lr0 dnat
+wait_row_count nb:NAT 0
+
+add_nats "match=ip4" "match=ip4"
+
+# Trying to delete the NATS using only the match would work properly, even
+# though they have invalid IP addresses set.
+check ovn-nbctl --match="ip4" lr-nat-del lr0 snat
+wait_row_count nb:NAT 1
+check ovn-nbctl --match="ip4" lr-nat-del lr0 dnat
+wait_row_count nb:NAT 0
+
+add_nats
+
+# Now let's try to delete by using IP address. Since the IPs are invalid, the
+# deletions should fail.
+
+# First try using the literal string used for the SNAT logical_ip and DNAT
+# external_ip. These will fail because of the invalid input to lr-nat-del.
+# The error message assumes that "invalid" is a logical router port name,
+# hence why the error message says "port name not found".
+AT_CHECK([ovn-nbctl lr-nat-del lr0 snat invalid], [1], [], [dnl
+ovn-nbctl: invalid: port name not found
+])
+wait_row_count nb:NAT 2
+AT_CHECK([ovn-nbctl lr-nat-del lr0 dnat invalid], [1], [], [dnl
+ovn-nbctl: invalid: port name not found
+])
+wait_row_count nb:NAT 2
+
+# Now try with the wrong IP address. Use the logical_ip of the DNAT rule and
+# the external_ip of the SNAT rule.
+AT_CHECK([ovn-nbctl lr-nat-del lr0 snat 10.0.0.1], [1], [], [dnl
+ovn-nbctl: no matching NAT with the type (snat), logical_ip (10.0.0.1)
+])
+wait_row_count nb:NAT 2
+AT_CHECK([ovn-nbctl lr-nat-del lr0 dnat 10.0.0.1], [1], [], [dnl
+ovn-nbctl: no matching NAT with the type (dnat), external_ip (10.0.0.1)
+])
+wait_row_count nb:NAT 2
+])
