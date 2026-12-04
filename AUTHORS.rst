@@ -185,6 +185,7 @@ Guolin Yang                        gyang@vmware.com
 Guru Chaitanya Perakam             gperakam@Brocade.com
 Gurucharan Shetty                  guru@ovn.org
 Han Zhou                           hzhou@ovn.org
+Henry Barreto                      contato@henrybarreto.dev
 Henry Mai
 Hao Zheng
 Helmut Schaa                       helmut.schaa@googlemail.com
