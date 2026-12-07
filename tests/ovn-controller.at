@@ -3370,6 +3370,36 @@ check ovs-vsctl -- \
 OVS_WAIT_UNTIL([test $(grep -c 'connecting to switch: "tcp:127.0.0.1:1235"' hv1/ovn-controller.log) = 4])
 OVS_WAIT_UNTIL([grep -q 'tcp:127.0.0.1:1235: connected' hv1/ovn-controller.log])
 
+check ovs-vsctl remove open . external-ids ovn-bridge-remote
+
+check ovs-vsctl del-controller br-int
+
+# Configure a primary controller on br-int, the way a CMS would, and
+# point ovn-controller at it with a short inactivity probe interval.
+check_uuid ovs-vsctl --id=@c create controller target='"ptcp:1236"' type=primary \
+    -- set bridge br-int controller=@c
+check ovs-vsctl -- \
+    set open . external-ids:ovn-bridge-remote="tcp:127.0.0.1:1236" -- \
+    set open . external-ids:ovn-bridge-remote-probe-interval=1000
+
+OVS_WAIT_UNTIL([test $(grep -c 'connecting to switch: "tcp:127.0.0.1:1236"' hv1/ovn-controller.log) = 4])
+OVS_WAIT_UNTIL([grep -q 'tcp:127.0.0.1:1236: connected' hv1/ovn-controller.log])
+
+AT_CHECK([ovs-vsctl --column type --bare list controller], [0], [dnl
+primary
+])
+dnl Note: ovs-vswitchd reports is_connected=false for passive (ptcp:)
+dnl controller targets, so connection liveness is verified through the
+dnl ovn-controller logs and the programmed flows below.
+
+# Verify that flows are programmed through the primary connection.
+# Setting the first primary controller on br-int flushed the flow
+# tables, so any flow present now was programmed through the primary
+# connection.
+check ovn-nbctl --wait=hv sync
+OVS_WAIT_UNTIL([as hv1 ovs-ofctl dump-flows br-int table=OFTABLE_CT_ZONE_LOOKUP | \
+                grep -q 'priority=100,reg14=0x1'])
+
 OVN_CLEANUP([hv1])
 AT_CLEANUP
 

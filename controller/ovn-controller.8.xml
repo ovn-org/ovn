@@ -428,6 +428,63 @@
           Connection to the OVN management bridge in OvS. It defaults to
           <code>unix:<var>br-int</var>.mgmt</code> when not specified.
         </p>
+        <p>
+          By default <code>ovn-controller</code> connects to the OVN
+          management bridge through the bridge's management socket as an
+          implicit <em>service</em> connection: the connection has no row
+          in the <code>Controller</code> table, its inactivity probe
+          interval cannot be configured, and it is not taken into account
+          for the bridge's fail-open/fail-secure behavior.
+        </p>
+        <p>
+          A CMS (or an operator) may instead configure a <em>primary</em>
+          controller on <code>br-int</code> and point
+          <code>ovn-controller</code> at it, for example:
+        </p>
+        <p>
+          <code>ovs-vsctl --id=@c create Controller
+          target="ptcp:<var>port</var>" type=primary -- set bridge
+          <var>br-int</var> controller=@c</code>
+        </p>
+        <p>
+          and then set <code>external_ids:ovn-bridge-remote</code> to the
+          active counterpart of the controller target, e.g.
+          <code>tcp:127.0.0.1:<var>port</var></code>.  With this setup the
+          connection is visible as a row in the <code>Controller</code>
+          table, the inactivity probe interval can be configured through
+          <code>external_ids:ovn-bridge-remote-probe-interval</code>, and
+          the bridge tracks the connection for fail-open/fail-secure
+          purposes.
+        </p>
+        <p>
+          Note that <code>ovs-vswitchd</code> reports
+          <code>is_connected</code> as false for passive controller
+          targets such as <code>ptcp:<var>port</var></code>; in that case
+          the connection liveness of <code>ovn-controller</code> has to be
+          observed through its logs or the flows it programs on the
+          bridge.
+        </p>
+        <p>
+          Note that setting the first primary controller on a bridge clears
+          the bridge's OpenFlow, group, and meter tables.  On
+          <code>br-int</code>, which is created with
+          <code>fail-mode=secure</code>, traffic is dropped until
+          <code>ovn-controller</code> reinstalls its flows, so this
+          operation should be coordinated with <code>ovn-controller</code>
+          (e.g. performed before or while it is (re)connecting).
+        </p>
+        <p>
+          Configuring a primary controller requires an
+          <code>ovs-vswitchd</code> that supports the <code>type</code>
+          column of the <code>Controller</code> table; older versions
+          reject it.
+        </p>
+        <p>
+          <code>ovn-controller</code> never configures primary controllers
+          by itself and the <code>ovn-ctl</code> scripts do not automate
+          this configuration: it is the responsibility of the CMS or the
+          operator.
+        </p>
       </dd>
       <dt><code>external_ids:ovn-bridge-remote-probe-interval</code></dt>
       <dd>
