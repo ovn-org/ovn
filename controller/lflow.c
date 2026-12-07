@@ -2863,17 +2863,24 @@ build_in_port_sec_ip6_flows(const struct sbrec_port_binding *pb,
                     &pb->header_.uuid);
 }
 
-/* Adds the OF rules to allow IPv6 Neigh discovery packet in
- * 'in_port_sec_nd' table. */
+/* Adds the OF rules to allow IPv6 Neighbor Discovery in the 'in_port_sec_nd'
+ * table.  If ip4_addrs is nonempty and ip6_addrs is empty, no rules are added.
+ */
 static void
 build_in_port_sec_nd_flows(const struct sbrec_port_binding *pb,
                            struct eth_addr phys_mac,
+                           const struct vector *ip4_addrs,
                            const struct vector *ip6_addrs,
                            const struct vector *vrrp6_addrs,
                            bool is_vrrp, struct match *m,
                            struct ofpbuf *ofpacts,
                            struct ovn_desired_flow_table *flow_table)
 {
+    if (vector_is_empty(ip6_addrs) && !vector_is_empty(ip4_addrs)) {
+        /* IPv4-only port security entries do not allow ND. */
+        return;
+    }
+
     build_port_sec_allow_action(ofpacts);
     reset_match_for_port_sec_flows(pb, MFF_LOG_INPORT, m);
     match_set_dl_src(m, phys_mac);
@@ -2974,7 +2981,7 @@ build_in_port_sec_nd_flows(const struct sbrec_port_binding *pb,
         }
     } else {
         /* Add the below logical flow equivalent OF rules in 'in_port_sec_nd'
-         * table if no IPv6 addresses are configured.
+         * table if neither IPv4 nor IPv6 addresses are configured.
          * priority: 90
          * match - "inport == pb->port && eth.src == phys_mac && icmp6 &&
          *          icmp6.type == 136 && icmp6.code == 0 && ip6.tll == 255 &&
@@ -3188,9 +3195,9 @@ build_port_sec_entry_flows(const struct sbrec_port_binding *pb,
     }
 
     /* Input ND flows. */
-    build_in_port_sec_nd_flows(pb, ps_addr->phys_addr, &ps_addr->ip6,
-                               &ps_addr->vrrp6, false, m, ofpacts,
-                               flow_table);
+    build_in_port_sec_nd_flows(pb, ps_addr->phys_addr, &ps_addr->ip4,
+                               &ps_addr->ip6, &ps_addr->vrrp6, false, m,
+                               ofpacts, flow_table);
 
     /* Output no-ip flows. */
     build_out_port_sec_no_ip_flows(pb, ps_addr->phys_addr, eth_addr_exact,
@@ -3254,9 +3261,9 @@ build_port_sec_entry_vrrp_flows(const struct sbrec_port_binding *pb,
     }
 
     /* Input ND flows. */
-    build_in_port_sec_nd_flows(pb, ps_addr->phys_addr, &ps_addr->ip6,
-                               &ps_addr->vrrp6, true, m, ofpacts,
-                               flow_table);
+    build_in_port_sec_nd_flows(pb, ps_addr->phys_addr, &ps_addr->ip4,
+                               &ps_addr->ip6, &ps_addr->vrrp6, true, m,
+                               ofpacts, flow_table);
 
     /* Output no-ip flows. */
     VECTOR_FOR_EACH_PTR (&ps_addr->vrrp4, maddr) {
