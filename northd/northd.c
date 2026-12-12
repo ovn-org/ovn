@@ -20475,6 +20475,12 @@ lflow_reset_northd_refs(struct lflow_input *lflow_input)
     HMAP_FOR_EACH (lb_dps, hmap_node, lflow_input->lb_datapaths_map) {
         lflow_ref_clear(lb_dps->lflow_ref);
     }
+
+    struct group_ecmp_datapath *route_node;
+    HMAP_FOR_EACH (route_node, hmap_node,
+                   &lflow_input->route_data->datapaths) {
+        lflow_ref_clear(route_node->lflow_ref);
+    }
 }
 
 bool
