@@ -25062,6 +25062,65 @@ AT_CLEANUP
 ])
 
 OVN_FOR_EACH_NORTHD_NO_HV([
+AT_SETUP([Static routes - shared route lflow refs across recomputes])
+AT_KEYWORDS([parallel])
+ovn_start
+
+dnl All the routers have the same discard and ECMP routes.  The
+dnl lr_in_ip_routing flow of each discard prefix, and of each ECMP prefix when
+dnl the ECMP ids match, is a single lflow referenced by the route lflow_ref of
+dnl every router.  A full lflow recompute must clear these lflow_refs,
+dnl otherwise a worker thread that regenerates a flow destroys the stale lflow
+dnl and removes its nodes from the lflow_ref of routers that other threads are
+dnl adding flows to, corrupting it and crashing ovn-northd.
+check as northd ovn-appctl -t ovn-northd parallel-build/set-n-threads 8
+
+n_lr=32
+n_prefix=64
+for lr in $(seq 1 $n_lr); do
+    OVN_NBCTL(lr-add lr$lr)
+    mac=$(printf "00:00:00:00:%02x:01" $lr)
+    OVN_NBCTL(lrp-add lr$lr lr$lr-sw1 $mac 10.0.1.1/24)
+    for i in $(seq 1 $n_prefix); do
+        OVN_NBCTL(lr-route-add lr$lr 192.168.$i.0/24 discard)
+        OVN_NBCTL(--ecmp lr-route-add lr$lr 172.16.$i.0/24 10.0.1.10)
+        OVN_NBCTL(--ecmp lr-route-add lr$lr 172.16.$i.0/24 10.0.1.11)
+    done
+done
+RUN_OVN_NBCTL()
+check ovn-nbctl --wait=sb sync
+
+dnl The routing flow of a prefix is shared by all the routers.
+AT_CHECK([ovn-sbctl --bare --columns match list Logical_Flow | \
+          grep -c "^reg7 == 0 && ip4.dst == 192.168.1.0/24$"], [0], [1
+])
+
+ovn-sbctl dump-flows | ovn_strip_lflows > flows_before
+
+dnl A Meter change is not handled incrementally by en_lflow, so it recomputes
+dnl the lflows in the worker threads while en_group_ecmp_route keeps its
+dnl lflow_refs.  inc-engine/recompute would not do, since en_group_ecmp_route
+dnl recomputes too and recreates the lflow_refs.
+check as northd ovn-appctl -t ovn-northd inc-engine/clear-stats
+check ovn-nbctl --wait=sb meter-add meter0 drop 10 pktps
+check_engine_compute lflow recompute
+check_engine_compute group_ecmp_route norecompute
+
+for i in $(seq 1 20); do
+    check ovn-nbctl --wait=sb meter-add meter$i drop 10 pktps
+    check ovn-nbctl --wait=sb meter-del meter$i
+done
+check ovn-nbctl --wait=sb meter-del meter0
+
+ovn-sbctl dump-flows | ovn_strip_lflows > flows_after
+AT_CHECK([diff flows_before flows_after])
+CHECK_NO_CHANGE_AFTER_RECOMPUTE
+
+OVN_CLEANUP_NORTHD
+AT_CLEANUP
+])
+
+OVN_FOR_EACH_NORTHD_NO_HV([
 AT_SETUP([Static routes - ECMP with discard])
 ovn_start
 

@@ -21144,6 +21144,12 @@ lflow_reset_northd_refs(struct lflow_input *lflow_input)
     SPARSE_ARRAY_FOR_EACH (lflow_input->dp_route_policies, dp_rp) {
         lflow_ref_clear(dp_rp->lflow_ref);
     }
+
+    struct group_ecmp_datapath *route_node;
+    HMAP_FOR_EACH (route_node, hmap_node,
+                   &lflow_input->route_data->datapaths) {
+        lflow_ref_clear(route_node->lflow_ref);
+    }
 }
 
 void
