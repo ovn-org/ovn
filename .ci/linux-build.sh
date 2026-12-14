@@ -89,15 +89,6 @@ function configure_gcc()
         # Adding m32 flag directly to CC to avoid any possible issues
         # with API/ABI difference on 'configure' and 'make' stages.
         export CC="$CC -m32"
-        if which apt; then
-            # We should install gcc-multilib for x86 build, we cannot
-            # do it directly because gcc-multilib is not available
-            # for arm64
-            sudo apt update && sudo apt install -y gcc-multilib
-        elif which dnf; then
-            # Install equivalent of gcc-multilib for Fedora.
-            sudo dnf -y install glibc-devel.i686 libatomic.i686
-        fi
 
         return
     fi
