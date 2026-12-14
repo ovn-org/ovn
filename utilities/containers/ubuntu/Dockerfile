@@ -47,6 +47,9 @@ RUN apt update -y \
         tzdata \
         wget \
     && \
+    # Conditionally install gcc-multilib on amd64.
+    apt satisfy -y 'gcc-multilib [amd64]' \
+    && \
     apt autoremove \
     && \
     apt clean
