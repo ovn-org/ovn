@@ -4138,6 +4138,7 @@ sync_pbs_for_lr_stateful_changes(const struct ovn_datapath *od,
     struct ovn_port *op;
     HMAP_FOR_EACH (op, dp_node, &od->ports) {
         sync_pb_for_lrp(op, lr_stateful);
+        ovn_update_ipv6_opt_for_op(op);
 
         if (op->peer && op->peer->nbsp) {
             sync_pb_for_lsp(op->peer, lr_stateful);
