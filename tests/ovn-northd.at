@@ -14596,6 +14596,93 @@ AT_CLEANUP
 ])
 
 OVN_FOR_EACH_NORTHD_NO_HV([
+AT_SETUP([IPv6 RA and prefix delegation options on incremental processing])
+
+ovn_start
+
+check ovn-nbctl lr-add lr0
+check ovn-nbctl --wait=sb lrp-add lr0 rp 02:00:00:00:00:01 192.0.2.1/24 2001:db8:1::1/64
+check ovn-nbctl ls-add sw1
+check ovn-nbctl --wait=sb lsp-add-router-port sw1 sw1-lr0 rp
+
+check ovn-nbctl --wait=sb set Logical_Router_Port rp ipv6_ra_configs:address_mode=dhcpv6_stateless ipv6_ra_configs:send_periodic=true ipv6_ra_configs:min_interval=30 ipv6_ra_configs:max_interval=60
+
+uuid=$(ovn-sbctl --columns=_uuid --bare find Port_Binding logical_port=rp)
+
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:peer], [0], [sw1-lr0
+])
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_send_periodic],
+[0], ["true"
+])
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_address_mode],
+[0], [dhcpv6_stateless
+])
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_max_interval],
+[0], ["60"
+])
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_min_interval],
+[0], ["30"
+])
+
+# Attaching a load balancer to the router updates lr_stateful and takes
+# the sync_to_sb_pb incremental handler, which replaces the Port_Binding
+# options.  The IPv6 RA options must be preserved.
+check ovn-nbctl lb-add lb0 192.0.2.100 192.0.2.200
+check as northd ovn-appctl -t ovn-northd inc-engine/clear-stats
+check ovn-nbctl --wait=sb lr-lb-add lr0 lb0
+
+check_engine_stats northd norecompute compute
+check_engine_stats lr_stateful norecompute compute
+check_engine_stats sync_to_sb_pb norecompute compute
+CHECK_NO_CHANGE_AFTER_RECOMPUTE
+
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:peer], [0], [sw1-lr0
+])
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_send_periodic],
+[0], ["true"
+])
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_address_mode],
+[0], [dhcpv6_stateless
+])
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_max_interval],
+[0], ["60"
+])
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_min_interval],
+[0], ["30"
+])
+
+# Disabling send_periodic must remove the RA options from the SB
+# Port_Binding.
+check ovn-nbctl --wait=sb set Logical_Router_Port rp ipv6_ra_configs:send_periodic=false
+
+AT_CHECK_UNQUOTED([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_send_periodic],
+[1], [], [ovn-sbctl: no key "ipv6_ra_send_periodic" in Port_Binding record "${uuid}" column options
+])
+AT_CHECK_UNQUOTED([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_address_mode],
+[1], [], [ovn-sbctl: no key "ipv6_ra_address_mode" in Port_Binding record "${uuid}" column options
+])
+AT_CHECK_UNQUOTED([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_max_interval],
+[1], [], [ovn-sbctl: no key "ipv6_ra_max_interval" in Port_Binding record "${uuid}" column options
+])
+AT_CHECK_UNQUOTED([ovn-sbctl get Port_Binding ${uuid} options:ipv6_ra_min_interval],
+[1], [], [ovn-sbctl: no key "ipv6_ra_min_interval" in Port_Binding record "${uuid}" column options
+])
+
+# Enabling prefix delegation on a disabled router port must not
+# propagate while the port is down.
+check ovn-nbctl lrp-set-enabled rp disabled
+check ovn-nbctl --wait=sb set Logical_Router_Port rp options:prefix_delegation=true
+check ovn-nbctl --wait=sb lrp-set-enabled rp enabled
+
+AT_CHECK([ovn-sbctl get Port_Binding ${uuid} options:ipv6_prefix_delegation],
+[0], ["true"
+])
+
+OVN_CLEANUP_NORTHD
+AT_CLEANUP
+])
+
+OVN_FOR_EACH_NORTHD_NO_HV([
 AT_SETUP([check QoS table configuration])
 ovn_start
 
