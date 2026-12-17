@@ -3982,6 +3982,94 @@ sync_pb_for_lsp(struct ovn_port *op,
     }
 }
 
+#define ND_RA_MAX_INTERVAL_MAX 1800
+#define ND_RA_MAX_INTERVAL_MIN 4
+
+#define ND_RA_MIN_INTERVAL_MAX(max) ((max) * 3 / 4)
+#define ND_RA_MIN_INTERVAL_MIN 3
+
+/* Adds the IPv6 router advertisement options for the logical router port
+ * 'op' to the smap 'options'.  The caller must make sure that 'op' has a
+ * valid 'address_mode' configured and that periodic RAs are requested. */
+static void
+add_ra_options_to_smap(struct ovn_port *op, struct smap *options,
+                       const char *address_mode)
+{
+    smap_add(options, "ipv6_ra_send_periodic", "true");
+    smap_add(options, "ipv6_ra_address_mode", address_mode);
+
+    int max_interval = smap_get_int(&op->nbrp->ipv6_ra_configs,
+            "max_interval", ND_RA_MAX_INTERVAL_DEFAULT);
+    if (max_interval > ND_RA_MAX_INTERVAL_MAX) {
+        max_interval = ND_RA_MAX_INTERVAL_MAX;
+    }
+    if (max_interval < ND_RA_MAX_INTERVAL_MIN) {
+        max_interval = ND_RA_MAX_INTERVAL_MIN;
+    }
+    smap_add_format(options, "ipv6_ra_max_interval", "%d", max_interval);
+
+    int min_interval = smap_get_int(&op->nbrp->ipv6_ra_configs,
+            "min_interval", nd_ra_min_interval_default(max_interval));
+    if (min_interval > ND_RA_MIN_INTERVAL_MAX(max_interval)) {
+        min_interval = ND_RA_MIN_INTERVAL_MAX(max_interval);
+    }
+    if (min_interval < ND_RA_MIN_INTERVAL_MIN) {
+        min_interval = ND_RA_MIN_INTERVAL_MIN;
+    }
+    smap_add_format(options, "ipv6_ra_min_interval", "%d", min_interval);
+
+    int mtu = smap_get_int(&op->nbrp->ipv6_ra_configs, "mtu", ND_MTU_DEFAULT);
+    /* RFC 2460 requires the MTU for IPv6 to be at least 1280 */
+    if (mtu && mtu >= 1280) {
+        smap_add_format(options, "ipv6_ra_mtu", "%d", mtu);
+    }
+
+    struct ds s = DS_EMPTY_INITIALIZER;
+    for (int i = 0; i < op->lrp_networks.n_ipv6_addrs; ++i) {
+        struct ipv6_netaddr *addrs = &op->lrp_networks.ipv6_addrs[i];
+        if (in6_is_lla(&addrs->network)) {
+            smap_add(options, "ipv6_ra_src_addr", addrs->addr_s);
+            continue;
+        }
+        ds_put_format(&s, "%s/%u ", addrs->network_s, addrs->plen);
+    }
+
+    for (size_t i = 0; i < op->nbrp->n_ipv6_prefix; i++) {
+        ds_put_cstr(&s, op->nbrp->ipv6_prefix[i]);
+        ds_put_char(&s, ' ');
+    }
+
+    /* Remove trailing space */
+    ds_chomp(&s, ' ');
+    smap_add(options, "ipv6_ra_prefixes", ds_cstr(&s));
+    ds_destroy(&s);
+
+    const char *rdnss = smap_get(&op->nbrp->ipv6_ra_configs, "rdnss");
+    if (rdnss) {
+        smap_add(options, "ipv6_ra_rdnss", rdnss);
+    }
+    const char *dnssl = smap_get(&op->nbrp->ipv6_ra_configs, "dnssl");
+    if (dnssl) {
+        smap_add(options, "ipv6_ra_dnssl", dnssl);
+    }
+
+    smap_add(options, "ipv6_ra_src_eth", op->lrp_networks.ea_s);
+
+    const char *prf = smap_get(&op->nbrp->ipv6_ra_configs,
+                               "router_preference");
+    if (!prf || (strcmp(prf, "HIGH") && strcmp(prf, "LOW"))) {
+        smap_add(options, "ipv6_ra_prf", "MEDIUM");
+    } else {
+        smap_add(options, "ipv6_ra_prf", prf);
+    }
+
+    const char *route_info = smap_get(&op->nbrp->ipv6_ra_configs,
+                                      "route_info");
+    if (route_info) {
+        smap_add(options, "ipv6_ra_route_info", route_info);
+    }
+}
+
 /* Syncs the SB port binding for the ovn_port 'op' of a logical router port.
  * Caller should make sure that the OVN SB IDL txn is not NULL.  Presently it
  * only sets the port binding options column for the router ports */
@@ -4084,12 +4172,44 @@ sync_pb_for_lrp(struct ovn_port *op,
         smap_add(&new, "ipv6_ra_pd_list", ipv6_pd_list);
     }
 
+    /* Set the IPv6 prefix delegation and router advertisement options.
+     * Router-to-router peered ports and ports without IPv6 addresses
+     * don't get any.  The options are only added when enabled, so a
+     * disabled option is simply absent from the smap. */
+    if (!op->nbrp->peer && op->peer && op->lrp_networks.n_ipv6_addrs) {
+        bool prefix_delegation = op->prefix_delegation;
+        bool ipv6_prefix = smap_get_bool(&op->nbrp->options, "prefix",
+                                         false);
+        if (!lrport_is_enabled(op->nbrp)) {
+            prefix_delegation = false;
+            ipv6_prefix = false;
+        }
+        if (prefix_delegation) {
+            smap_add(&new, "ipv6_prefix_delegation", "true");
+        }
+        if (ipv6_prefix) {
+            smap_add(&new, "ipv6_prefix", "true");
+        }
+
+        const char *address_mode = smap_get(&op->nbrp->ipv6_ra_configs,
+                                            "address_mode");
+        if (address_mode) {
+            if (strcmp(address_mode, "slaac")
+                && strcmp(address_mode, "dhcpv6_stateful")
+                && strcmp(address_mode, "dhcpv6_stateless")) {
+                static struct vlog_rate_limit rl = VLOG_RATE_LIMIT_INIT(1, 5);
+                VLOG_WARN_RL(&rl, "Invalid address mode [%s] defined",
+                             address_mode);
+            } else if (smap_get_bool(&op->nbrp->ipv6_ra_configs,
+                                     "send_periodic", false)) {
+                add_ra_options_to_smap(op, &new, address_mode);
+            }
+        }
+    }
+
     sbrec_port_binding_set_options(op->sb, &new);
     smap_destroy(&new);
 }
-
-static void ovn_update_ipv6_options(struct hmap *lr_ports);
-static void ovn_update_ipv6_opt_for_op(struct ovn_port *op);
 
 /* Sync the SB Port bindings which needs to be updated.
  * Presently it syncs the nat column of port bindings corresponding to
@@ -4109,8 +4229,6 @@ sync_pbs(struct ovsdb_idl_txn *ovnsb_idl_txn, struct hmap *ls_ports,
     HMAP_FOR_EACH (op, key_node, lr_ports) {
         sync_pb_for_lrp(op, lr_stateful_table);
     }
-
-    ovn_update_ipv6_options(lr_ports);
 }
 
 /* Sync the SB Port bindings for the added and updated logical switch ports
@@ -4138,7 +4256,6 @@ sync_pbs_for_lr_stateful_changes(const struct ovn_datapath *od,
     struct ovn_port *op;
     HMAP_FOR_EACH (op, dp_node, &od->ports) {
         sync_pb_for_lrp(op, lr_stateful);
-        ovn_update_ipv6_opt_for_op(op);
 
         if (op->peer && op->peer->nbsp) {
             sync_pb_for_lsp(op->peer, lr_stateful);
@@ -7834,77 +7951,6 @@ consider_acl(struct lflow_table *lflows, const struct ovn_datapath *od,
                       ds_cstr(actions), lflow_ref,
                       WITH_HINT(&acl->header_),
                       WITH_CT_TRANSLATION(needs_ct_trans));
-    }
-}
-
-static void
-copy_ra_to_sb(struct ovn_port *op, const char *address_mode);
-
-static void
-ovn_update_ipv6_opt_for_op(struct ovn_port *op)
-{
-    ovs_assert(op->nbrp);
-
-    if (op->nbrp->peer || !op->peer) {
-        return;
-    }
-
-    if (!op->lrp_networks.n_ipv6_addrs) {
-        return;
-    }
-
-    struct smap options;
-    smap_clone(&options, &op->sb->options);
-
-    /* enable IPv6 prefix delegation */
-    bool prefix_delegation = op->prefix_delegation;
-
-    if (!lrport_is_enabled(op->nbrp)) {
-        prefix_delegation = false;
-    }
-    if (smap_get_bool(&options, "ipv6_prefix_delegation",
-                      false) != prefix_delegation) {
-        smap_add(&options, "ipv6_prefix_delegation",
-                 prefix_delegation ? "true" : "false");
-    }
-
-    bool ipv6_prefix = smap_get_bool(&op->nbrp->options, "prefix", false);
-    if (!lrport_is_enabled(op->nbrp)) {
-        ipv6_prefix = false;
-    }
-    if (smap_get_bool(&options, "ipv6_prefix", false) != ipv6_prefix) {
-        smap_add(&options, "ipv6_prefix", ipv6_prefix ? "true" : "false");
-    }
-    sbrec_port_binding_set_options(op->sb, &options);
-
-    smap_destroy(&options);
-
-    const char *address_mode = smap_get(&op->nbrp->ipv6_ra_configs,
-                                        "address_mode");
-
-    if (!address_mode) {
-        return;
-    }
-    if (strcmp(address_mode, "slaac") &&
-        strcmp(address_mode, "dhcpv6_stateful") &&
-        strcmp(address_mode, "dhcpv6_stateless")) {
-        static struct vlog_rate_limit rl = VLOG_RATE_LIMIT_INIT(1, 5);
-        VLOG_WARN_RL(&rl, "Invalid address mode [%s] defined",
-                     address_mode);
-        return;
-    }
-
-    if (smap_get_bool(&op->nbrp->ipv6_ra_configs, "send_periodic", false)) {
-        copy_ra_to_sb(op, address_mode);
-    }
-}
-
-static void
-ovn_update_ipv6_options(struct hmap *lr_ports)
-{
-    struct ovn_port *op;
-    HMAP_FOR_EACH (op, key_node, lr_ports) {
-        ovn_update_ipv6_opt_for_op(op);
     }
 }
 
@@ -13905,96 +13951,6 @@ build_lrouter_flows_for_lb(struct ovn_lb_datapaths *lb_dps,
                           lb_dps->lflow_ref);
         }
     }
-}
-
-#define ND_RA_MAX_INTERVAL_MAX 1800
-#define ND_RA_MAX_INTERVAL_MIN 4
-
-#define ND_RA_MIN_INTERVAL_MAX(max) ((max) * 3 / 4)
-#define ND_RA_MIN_INTERVAL_MIN 3
-
-static void
-copy_ra_to_sb(struct ovn_port *op, const char *address_mode)
-{
-    struct smap options;
-    smap_clone(&options, &op->sb->options);
-
-    smap_add(&options, "ipv6_ra_send_periodic", "true");
-    smap_add(&options, "ipv6_ra_address_mode", address_mode);
-
-    int max_interval = smap_get_int(&op->nbrp->ipv6_ra_configs,
-            "max_interval", ND_RA_MAX_INTERVAL_DEFAULT);
-    if (max_interval > ND_RA_MAX_INTERVAL_MAX) {
-        max_interval = ND_RA_MAX_INTERVAL_MAX;
-    }
-    if (max_interval < ND_RA_MAX_INTERVAL_MIN) {
-        max_interval = ND_RA_MAX_INTERVAL_MIN;
-    }
-    smap_add_format(&options, "ipv6_ra_max_interval", "%d", max_interval);
-
-    int min_interval = smap_get_int(&op->nbrp->ipv6_ra_configs,
-            "min_interval", nd_ra_min_interval_default(max_interval));
-    if (min_interval > ND_RA_MIN_INTERVAL_MAX(max_interval)) {
-        min_interval = ND_RA_MIN_INTERVAL_MAX(max_interval);
-    }
-    if (min_interval < ND_RA_MIN_INTERVAL_MIN) {
-        min_interval = ND_RA_MIN_INTERVAL_MIN;
-    }
-    smap_add_format(&options, "ipv6_ra_min_interval", "%d", min_interval);
-
-    int mtu = smap_get_int(&op->nbrp->ipv6_ra_configs, "mtu", ND_MTU_DEFAULT);
-    /* RFC 2460 requires the MTU for IPv6 to be at least 1280 */
-    if (mtu && mtu >= 1280) {
-        smap_add_format(&options, "ipv6_ra_mtu", "%d", mtu);
-    }
-
-    struct ds s = DS_EMPTY_INITIALIZER;
-    for (int i = 0; i < op->lrp_networks.n_ipv6_addrs; ++i) {
-        struct ipv6_netaddr *addrs = &op->lrp_networks.ipv6_addrs[i];
-        if (in6_is_lla(&addrs->network)) {
-            smap_add(&options, "ipv6_ra_src_addr", addrs->addr_s);
-            continue;
-        }
-        ds_put_format(&s, "%s/%u ", addrs->network_s, addrs->plen);
-    }
-
-    for (size_t i = 0; i < op->nbrp->n_ipv6_prefix; i++) {
-        ds_put_cstr(&s, op->nbrp->ipv6_prefix[i]);
-        ds_put_char(&s, ' ');
-    }
-
-    /* Remove trailing space */
-    ds_chomp(&s, ' ');
-    smap_add(&options, "ipv6_ra_prefixes", ds_cstr(&s));
-    ds_destroy(&s);
-
-    const char *rdnss = smap_get(&op->nbrp->ipv6_ra_configs, "rdnss");
-    if (rdnss) {
-        smap_add(&options, "ipv6_ra_rdnss", rdnss);
-    }
-    const char *dnssl = smap_get(&op->nbrp->ipv6_ra_configs, "dnssl");
-    if (dnssl) {
-        smap_add(&options, "ipv6_ra_dnssl", dnssl);
-    }
-
-    smap_add(&options, "ipv6_ra_src_eth", op->lrp_networks.ea_s);
-
-    const char *prf = smap_get(&op->nbrp->ipv6_ra_configs,
-                               "router_preference");
-    if (!prf || (strcmp(prf, "HIGH") && strcmp(prf, "LOW"))) {
-        smap_add(&options, "ipv6_ra_prf", "MEDIUM");
-    } else {
-        smap_add(&options, "ipv6_ra_prf", prf);
-    }
-
-    const char *route_info = smap_get(&op->nbrp->ipv6_ra_configs,
-                                      "route_info");
-    if (route_info) {
-        smap_add(&options, "ipv6_ra_route_info", route_info);
-    }
-
-    sbrec_port_binding_set_options(op->sb, &options);
-    smap_destroy(&options);
 }
 
 static inline bool
