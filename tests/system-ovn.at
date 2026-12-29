@@ -20811,9 +20811,12 @@ OVN_CLEANUP_CONTROLLER([hv1], [], [], [lr-frr])
 OVN_CLEANUP_NORTHD
 
 as
+# Single chassis, but pinctrl can still race on MAC_Binding with
+# conditional monitoring (ovn_monitor_all=no).
 OVS_TRAFFIC_VSWITCHD_STOP(["/.*error receiving.*/d
 /failed to query port patch-.*/d
-/.*terminating with signal 15.*/d"])
+/.*terminating with signal 15.*/d
+/Transaction causes multiple rows.*MAC_Binding/d"])
 AT_CLEANUP
 ])
 
